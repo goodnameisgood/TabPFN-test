@@ -1,0 +1,214 @@
+"""
+作业：基于 TabPFN 的表格数据分类与回归实验
+
+说明：
+- 代码参考并扩展自 PriorLabs/TabPFN 官方 GitHub 仓库 README 中的 Basic Usage 示例，
+  在其基础上增加了更多评价指标和中文注释，方便课程作业展示与报告书写。
+- 仓库地址：https://github.com/PriorLabs/TabPFN
+
+依赖安装（建议在虚拟环境中）：
+    pip install tabpfn scikit-learn openml
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+from sklearn.datasets import load_breast_cancer, fetch_openml
+from sklearn.metrics import (
+    accuracy_score,
+    roc_auc_score,
+    classification_report,
+    confusion_matrix,
+    mean_squared_error,
+    r2_score,
+)
+from sklearn.model_selection import train_test_split
+
+from tabpfn import TabPFNClassifier, TabPFNRegressor
+from tabpfn.constants import ModelVersion
+
+
+# 为了让输出更干净一点，忽略部分不重要的警告
+warnings.filterwarnings("ignore")
+
+
+@dataclass
+class ExperimentConfig:
+    """实验配置（可以在报告里简单画个表说明）"""
+    test_size: float = 0.3
+    random_state: int = 42
+    clf_version: ModelVersion = ModelVersion.V2_5  # 分类模型使用的 TabPFN 版本
+    reg_version: ModelVersion = ModelVersion.V2     # 回归模型使用的 TabPFN 版本
+
+
+def run_classification_experiment(cfg: ExperimentConfig) -> None:
+    """
+    使用 TabPFNClassifier 在乳腺癌数据集（Breast Cancer Wisconsin）上做二分类。
+
+    该部分与官方 README 的 Basic Usage 中的分类示例一一对应，
+    但增加了混淆矩阵、完整分类报告等指标。
+    """
+
+    # 1. 加载数据（sklearn 自带乳腺癌数据集）
+    data = load_breast_cancer()
+    X = data["data"]
+    y = data["target"]
+    feature_names = data["feature_names"]
+    target_names = data["target_names"]
+
+    # 2. 划分训练集 / 测试集
+    X_train, X_test, y_train, y_test = train_test_split(
+        X,
+        y,
+        test_size=cfg.test_size,
+        random_state=cfg.random_state,
+        stratify=y,
+    )
+
+    print("========== 二分类实验（乳腺癌数据集）==========")
+    print(f"样本总数: {X.shape[0]}, 特征维度: {X.shape[1]}")
+    print(f"训练集大小: {X_train.shape[0]}, 测试集大小: {X_test.shape[0]}")
+    print("类别名称:", list(target_names))
+    print()
+
+    # 3. 构建 TabPFN 分类器
+    # 官方 README 中的写法为：
+    #   clf = TabPFNClassifier()  # 默认使用 TabPFN-2.5 权重
+    #   # 或者使用指定版本：
+    #   # clf = TabPFNClassifier.create_default_for_version(ModelVersion.V2)
+    #
+    # 这里我们写成一个更“作业化”的形式，显式展示版本选择：
+    if cfg.clf_version == ModelVersion.V2_5:
+        clf = TabPFNClassifier()  # 默认就是 2.5
+    else:
+        clf = TabPFNClassifier.create_default_for_version(cfg.clf_version)
+
+    print(f"使用的 TabPFN 分类模型版本: {cfg.clf_version.name}")
+    print("开始训练（对 TabPFN 来说，本质是一种一次性适配的 in-context 学习）...")
+    clf.fit(X_train, y_train)
+    print("训练完成！")
+    print()
+
+    # 4. 测试集评估
+    y_pred = clf.predict(X_test)
+    # TabPFNClassifier 也支持 predict_proba，用于计算 ROC AUC
+    y_proba = clf.predict_proba(X_test)[:, 1]
+
+    acc = accuracy_score(y_test, y_pred)
+    auc = roc_auc_score(y_test, y_proba)
+
+    print("—— 性能指标 ——")
+    print(f"Accuracy（准确率）     : {acc:.4f}")
+    print(f"ROC AUC（曲线下面积） : {auc:.4f}")
+    print()
+
+    print("—— 分类报告（Classification Report）——")
+    print(classification_report(y_test, y_pred, target_names=target_names))
+
+    print("—— 混淆矩阵（Confusion Matrix）——")
+    print(confusion_matrix(y_test, y_pred))
+    print()
+
+
+def run_regression_experiment(cfg: ExperimentConfig) -> None:
+    """
+    使用 TabPFNRegressor 在 Boston Housing 数据集上做回归任务。
+
+    这里对应官方 README 中的回归示例：
+        - 使用 fetch_openml(data_id=531) 加载 Boston Housing 数据
+        - 使用 TabPFNRegressor() 拟合并预测
+    并在此基础上增加了更多输出说明。
+    """
+
+    print("========== 回归实验（Boston Housing 数据集）==========")
+
+    # 1. 通过 OpenML 加载 Boston Housing 数据
+    # 官方示例：df = fetch_openml(data_id=531, as_frame=True)
+    df = fetch_openml(data_id=531, as_frame=True)
+    X = df.data
+    # TabPFNRegressor 要求回归目标为 float 类型
+    y = df.target.astype(float)
+
+    # 2. 划分训练集 / 测试集
+    X_train, X_test, y_train, y_test = train_test_split(
+        X,
+        y,
+        test_size=cfg.test_size,
+        random_state=cfg.random_state,
+    )
+
+    print(f"样本总数: {X.shape[0]}, 特征维度: {X.shape[1]}")
+    print(f"训练集大小: {X_train.shape[0]}, 测试集大小: {X_test.shape[0]}")
+    print()
+
+    # 3. 构建 TabPFN 回归器
+    # 官方 README 示例中是：
+    #   regressor = TabPFNRegressor()  # 默认使用 TabPFN-2.5 回归权重
+    #   # 或者：
+    #   # regressor = TabPFNRegressor.create_default_for_version(ModelVersion.V2)
+    if cfg.reg_version == ModelVersion.V2_5:
+        regressor = TabPFNRegressor()
+    else:
+        regressor = TabPFNRegressor.create_default_for_version(cfg.reg_version)
+
+    print(f"使用的 TabPFN 回归模型版本: {cfg.reg_version.name}")
+    print("开始训练回归模型（一次性适配当前回归任务）...")
+    regressor.fit(X_train, y_train)
+    print("训练完成！")
+    print()
+
+    # 4. 测试集评估
+    y_pred = regressor.predict(X_test)
+
+    mse = mean_squared_error(y_test, y_pred)
+    r2 = r2_score(y_test, y_pred)
+
+    print("—— 性能指标 ——")
+    print(f"MSE（均方误差）  : {mse:.4f}")
+    print(f"R^2（判定系数） : {r2:.4f}")
+    print()
+
+    # 一点简单分析，方便直接写进报告
+    print("简单结果分析：")
+    print("  - MSE 越小表示预测值与真实房价越接近；")
+    print("  - R^2 越接近 1，说明模型解释数据方差的能力越强。")
+    print()
+
+
+def main(task: Literal["all", "cls", "reg"] = "all") -> None:
+    """
+    主入口：
+    - task = 'all'：同时跑分类 + 回归两个实验（默认）
+    - task = 'cls'：只跑分类实验
+    - task = 'reg'：只跑回归实验
+    """
+    cfg = ExperimentConfig()
+
+    if task in ("all", "cls"):
+        run_classification_experiment(cfg)
+
+    if task in ("all", "reg"):
+        run_regression_experiment(cfg)
+
+    # 最后给一点“文字总结”，方便你粘到作业报告里
+    print("========== 实验小结（可直接用于作业报告）==========")
+    print("1）本代码基于 TabPFN 官方仓库提供的 Basic Usage 示例，")  
+    print("   分别在乳腺癌二分类和 Boston Housing 回归两个经典数据集上验证模型效果。")
+    print("2）在分类任务中，TabPFNClassifier 通过一次前向传播即可完成小样本表格数据的学习，")
+    print("   不需要传统意义上的多轮训练与超参数搜索。")
+    print("3）在回归任务中，TabPFNRegressor 能够直接对连续标签进行建模，")
+    print("   使用 MSE 和 R^2 指标评估模型在房价预测上的拟合能力。")
+    print("4）整体上，TabPFN 展现出“预训练 + in-context learning”的范式，")
+    print("   非常适合用作小规模表格任务的 baseline 或 AutoML 替代方案。")
+
+
+if __name__ == "__main__":
+    # 这里可以根据需要修改，只跑其中一个任务：
+    #   main("cls")  只做分类
+    #   main("reg")  只做回归
+    #   main("all")  两个都跑（默认）
+    main("all")
